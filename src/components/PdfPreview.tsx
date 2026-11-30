@@ -1,8 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { GlobalWorkerOptions, getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
-import workerUrl from "pdfjs-dist/legacy/build/pdf.worker.min.mjs?url";
-
-GlobalWorkerOptions.workerSrc = workerUrl;
+import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
+import "../pdf/pdfWorker";
 
 /** Pages never render wider than this many CSS pixels per PDF point. */
 const MAX_ZOOM = 1.45;

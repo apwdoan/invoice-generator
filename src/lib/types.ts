@@ -137,6 +137,51 @@ export interface Draft {
   invoice: Invoice;
 }
 
+/**
+ * An exported invoice in the history database, without the full invoice
+ * (fetched on its own when it is opened or copied).
+ */
+export interface PastInvoice {
+  id: number;
+  number: string;
+  clientName: string;
+  /** The trimmed, lowercased client name that invoices are grouped by. */
+  clientKey: string;
+  issueDate: string;
+  dueDate: string;
+  currency: string;
+  subtotalCents: number;
+  taxCents: number;
+  totalCents: number;
+  /** The date it was marked paid (YYYY-MM-DD), or null while unpaid. */
+  paidOn: string | null;
+  /** When it was last exported, as an ISO timestamp. */
+  exportedAt: string;
+  /** Where the PDF was saved, when known. */
+  filePath: string | null;
+  /** Read back from a PDF made before the history existed, so its line items were reconstructed. */
+  imported: boolean;
+}
+
+/** What is sent to the history when an invoice is exported. */
+export interface NewPastInvoice {
+  number: string;
+  clientName: string;
+  issueDate: string;
+  dueDate: string;
+  currency: string;
+  subtotalCents: number;
+  taxCents: number;
+  totalCents: number;
+  filePath: string | null;
+  /** The whole invoice, so it can be opened or copied later. */
+  invoiceJson: string;
+  /** Read from an old PDF. An import never replaces an invoice already in the history. */
+  imported?: boolean;
+  /** When an imported invoice was paid. Exports leave the paid date as it was. */
+  paidOn?: string | null;
+}
+
 export interface AppState {
   version: 2;
   profile: BusinessProfile;

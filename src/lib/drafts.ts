@@ -28,13 +28,25 @@ export function draftOf(invoice: Invoice, savedAt: string = new Date().toISOStri
 
 /**
  * A blank invoice that is let go hands its number back when it was the latest one given out,
- * so the next new invoice doesn't skip a number. Not if a draft already uses that number.
+ * so the next new invoice doesn't skip a number. Not if that number is still in use elsewhere.
  */
-export function releaseNumber(settings: Settings, discarded: Invoice, drafts: Draft[]): Settings {
+export function releaseNumber(settings: Settings, discarded: Invoice, inUse: string[]): Settings {
   const last = settings.nextNumber - 1;
   if (last < 1 || discarded.number !== formatInvoiceNumber(settings, last)) return settings;
-  if (drafts.some((d) => d.invoice.number === discarded.number)) return settings;
+  if (inUse.includes(discarded.number)) return settings;
   return { ...settings, nextNumber: last };
+}
+
+/**
+ * Puts an invoice in the editor. The one that was there goes to drafts, or, if nothing
+ * was typed into it, is let go along with its number.
+ */
+export function replaceInEditor(state: AppState, invoice: Invoice, savedAt?: string): AppState {
+  if (isBlankInvoice(state.invoice)) {
+    const inUse = [invoice.number, ...state.drafts.map((d) => d.invoice.number)];
+    return { ...state, invoice, settings: releaseNumber(state.settings, state.invoice, inUse) };
+  }
+  return { ...state, invoice, drafts: [draftOf(state.invoice, savedAt), ...state.drafts] };
 }
 
 /** Starts a new invoice, first putting the current one in drafts unless it is blank. */
@@ -48,18 +60,11 @@ export function saveDraftAndStartNew(state: AppState, savedAt?: string): AppStat
   };
 }
 
-/**
- * Moves a draft into the editor. The invoice that was there takes its place in drafts,
- * or, if nothing was typed into it, is let go along with its number.
- */
+/** Moves a draft into the editor, swapping it with the invoice that was there (see `replaceInEditor`). */
 export function openDraft(state: AppState, id: string, savedAt?: string): AppState {
   const draft = state.drafts.find((d) => d.id === id);
   if (!draft) return state;
-  const rest = state.drafts.filter((d) => d.id !== id);
-  if (isBlankInvoice(state.invoice)) {
-    return { ...state, invoice: draft.invoice, drafts: rest, settings: releaseNumber(state.settings, state.invoice, state.drafts) };
-  }
-  return { ...state, invoice: draft.invoice, drafts: [draftOf(state.invoice, savedAt), ...rest] };
+  return replaceInEditor({ ...state, drafts: state.drafts.filter((d) => d.id !== id) }, draft.invoice, savedAt);
 }
 
 export function deleteDraft(state: AppState, id: string): AppState {

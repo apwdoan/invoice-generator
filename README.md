@@ -12,6 +12,7 @@ A desktop app for making branded invoices and exporting them as PDFs. Built with
 - **Live preview:** the preview is the real PDF drawn with pdf.js, so what you see is exactly what gets exported.
 - **Fit to one page:** on by default. When an invoice runs past one page, its text and spacing shrink just enough to bring it back to one (down to 75%); the preview says how far. Longer invoices keep full size and run onto more pages.
 - **PDF export:** native save dialog, then Open or Show in folder. Letter or A4.
+- **Clients and past invoices:** every PDF you export is recorded in a local SQLite database under its client. The Clients tab lists each client with what they still owe and how many invoices are overdue; pick one to see everything they've been billed, paid and owe, and each invoice with its status. From there you can mark an invoice paid (or unpaid again), start a new invoice from it (same client and items, next number, today's date), open it in the editor to correct it, open its PDF, or remove it from the history. Exporting an invoice again updates its record and keeps whether it was paid. Invoices made before the history existed can be imported from their PDFs (see below).
 - **Tax estimate:** how much of each invoice to set aside for income tax and CPP/QPP, and how much GST/HST to remit, for every province and territory.
 - **Light and dark:** the app follows your system's theme, or the button in the top bar sets Light or Dark. The invoice and its preview stay white, as they print.
 - **Remembers things:** branding, numbering, saved clients, the invoice in the editor, saved drafts and the tax estimate's inputs are saved automatically.
@@ -91,30 +92,42 @@ The rates are in `src/lib/taxRates.ts`, one table per year, with sources listed 
 
 `npm test` checks the calculations against EY's published 2026 combined rate tables for each province and against worked examples (CPP shared between a job and a business, Québec, the Quick Method).
 
+## Importing old invoices
+
+Clients → **Import PDFs…** reads invoices back out of their PDFs and adds them to the history, so clients' totals include work billed before the history existed. Pick any number of PDFs; each is read and shown for review before anything is saved.
+
+- **PDFs made by this app** (any version) are read in full: number, reference, client with contact, address, email and phone, dates and payment terms, every line item with its details, billing type, quantity, rate and whether it was taxed, the taxes, notes and the totals. The number and client come from the PDF's title and subject, which the app has always set; everything else is located by the labels the layout prints ("Bill to", "Issued", "Description", "Subtotal"…). If the items read don't add up to the printed total, the row says so.
+- **PDFs from other software** get a best-effort read of the invoice number, issue and due dates, client ("Bill to") and total, flagged for checking. Their line items aren't read.
+
+In the review, every field can be corrected. Invoices past their due date start out marked paid on that date, since most old invoices are; clear the date for any still owed, or use Mark all paid / Mark all unpaid. A row can't be imported without a number, issue date and total, and one that matches an invoice already in the history (same number, same client) is skipped: an import never replaces a record. Imported invoices are marked "imported" in the client's list and link to their PDF, which Open PDF opens. Opening or copying one works like any other past invoice, with a reminder to check the items.
+
 ## Where your data lives
 
-Everything is in one JSON file in the app's data folder:
+Two files in the app's data folder:
 
-| System | Location |
+| System | Folder |
 | --- | --- |
-| macOS | `~/Library/Application Support/com.abstraction.invoicegenerator/state.json` |
-| Windows | `%APPDATA%\com.abstraction.invoicegenerator\state.json` |
-| Linux | `~/.local/share/com.abstraction.invoicegenerator/state.json` |
+| macOS | `~/Library/Application Support/com.abstraction.invoicegenerator/` |
+| Windows | `%APPDATA%\com.abstraction.invoicegenerator\` |
+| Linux | `~/.local/share/com.abstraction.invoicegenerator/` |
 
-Saves are atomic (write to a temp file, then rename). If the file is ever unreadable, it is moved aside as `state.unreadable-<time>.json` rather than overwritten.
+- `state.json` holds your branding, settings, saved clients, the invoice in the editor, saved drafts and the tax estimate's inputs. Saves are atomic (write to a temp file, then rename). If the file is ever unreadable, it is moved aside as `state.unreadable-<time>.json` rather than overwritten.
+- `invoices.db` is a SQLite database of every exported invoice: one row per invoice in the `invoices` table, with its client, dates, totals in cents, when it was paid, where its PDF was saved, and the whole invoice as JSON. Any SQLite tool can read it, for example `sqlite3 invoices.db "SELECT client_name, currency, SUM(total_cents) / 100.0 FROM invoices WHERE paid_on IS NULL GROUP BY client_key, currency"` for what each client owes. Schema changes are numbered migrations in `src-tauri/src/history.rs`, tracked with `PRAGMA user_version`.
 
 ## How it fits together
 
 ```
 src/
   App.tsx                 Layout, autosave, preview and export flow
-  components/             Invoice, Saved drafts, Branding and Tax estimate panels, line items, PDF preview, tax summary
+  components/             Invoice, Saved drafts, Clients, Branding and Tax estimate panels, line items, PDF preview, tax summary, import review
   lib/
     palette.ts            Finds a logo's main colours and assigns them to roles
     color.ts              Contrast, CIELAB and OKLCH helpers
     money.ts              Integer-cent arithmetic and currency formatting
     state.ts              Defaults, tax presets, numbering, loading older saves
     drafts.ts             Saving, opening and deleting drafts
+    history.ts            Past invoices grouped by client, totals, new invoices from old ones, import review rows
+    importInvoice.ts      Reads an invoice back out of a PDF's text
     native.ts             The bridge to Rust (with browser fallbacks)
     registration.ts       GST/HST number checks
     logo.ts               Normalises uploaded logos for embedding
@@ -124,17 +137,23 @@ src/
   pdf/
     InvoiceDocument.tsx   The invoice layout (@react-pdf/renderer)
     theme.ts              Turns the three brand colours into the invoice's full colour set
+    pdfText.ts            A PDF's text with positions (pdf.js), for importing
     fonts.ts              Typeface registration
   assets/fonts/           Bundled TTFs (IBM Plex Sans, Source Serif 4, IBM Plex Mono)
 src-tauri/
-  src/lib.rs              Commands: load_state, save_state, export_pdf, open/reveal
+  src/lib.rs              Commands: load_state, save_state, export_pdf, open/reveal, picking and reading PDFs to import
+  src/history.rs          The invoice history database (SQLite): record, list, mark paid, remove
   tauri.conf.json         Window, CSP and bundle settings
 scripts/sample-pdf.tsx    Renders a sample invoice without the app
 scripts/tax.test.ts       Checks the tax estimate (npm test)
 scripts/drafts.test.ts    Checks drafts and loading saves with them (npm test)
+scripts/history.test.ts   Checks client totals, new invoices from past ones and the import review (npm test)
+scripts/import.test.ts    Renders invoices with the app's layout and checks the importer reads them back exactly (npm test)
 ```
 
-The PDF is generated in the webview with `@react-pdf/renderer`, then sent to Rust as raw bytes. Rust shows the save dialog and writes the file, so the webview has no general file system access. Open and Show in folder only work on files exported during the current session.
+The PDF is generated in the webview with `@react-pdf/renderer`, then sent to Rust as raw bytes. Rust shows the save dialog and writes the file, so the webview has no general file system access. Open and Show in folder only work on files the app exported or imported: during the current session, or recorded in the invoice history (which only accepts paths exported or picked in the session that recorded them). Importing reads only the files picked in the dialog, through Rust, so the webview still has no general file access.
+
+`cargo test` in `src-tauri` checks the history database: migrations, that exporting again updates a record without losing its paid date, and that imports never replace a record.
 
 Money is calculated in integer cents. Tax is calculated on the subtotal of taxable items and rounded half away from zero.
 

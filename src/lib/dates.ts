@@ -32,6 +32,13 @@ function parseIso(iso: string): Date | null {
   return new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
 }
 
+/** Whole days from one date to another, negative if it's earlier. Null unless both are dates. */
+export function daysBetween(from: string, to: string): number | null {
+  const a = parseIso(from);
+  const b = parseIso(to);
+  return a && b ? Math.round((b.getTime() - a.getTime()) / 86_400_000) : null;
+}
+
 export function addDays(iso: string, days: number): string {
   const d = parseIso(iso);
   if (!d) return iso;

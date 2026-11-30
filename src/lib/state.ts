@@ -291,8 +291,8 @@ export function hydrate(raw: unknown, defaults: BusinessProfile = defaultProfile
   return { version: 2, profile, settings, invoice, drafts, clients, tax: hydrateTax(raw.tax, invoice, profile) };
 }
 
-/** Fills in an invoice from a saved file, for the one in the editor and for each draft. */
-function hydrateInvoice(raw: unknown, base: Invoice): Invoice {
+/** Fills in an invoice from a saved file, for the one in the editor, each draft and past invoices. */
+export function hydrateInvoice(raw: unknown, base: Invoice): Invoice {
   const rawInvoice = isObject(raw) ? raw : {};
   // Fixed terms ("net15", "net30", "net45", "net60") became Net with a number of days.
   const fixedNet = /^net(\d+)$/.exec(String(rawInvoice.terms ?? ""));

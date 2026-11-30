@@ -215,6 +215,15 @@ p {
   outline-offset: 2px;
 }
 
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 .loading {
   display: grid;
   place-items: center;
@@ -1290,6 +1299,368 @@ input[type="checkbox"] {
   color: var(--muted);
   font-size: 13px;
   text-align: center;
+}
+
+/* Clients and past invoices */
+
+.history-overview {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.history-overview div {
+  display: grid;
+  gap: 1px;
+}
+
+.history-overview dt {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.history-overview dd {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.is-overdue {
+  color: var(--danger);
+}
+
+.client-list {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--line);
+}
+
+.client-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 12px;
+  width: 100%;
+  padding: 10px 10px 10px 12px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-left: 3px solid transparent;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.client-row:hover {
+  background: var(--hover);
+}
+
+.client-row[aria-current="true"] {
+  border-left-color: var(--accent);
+  background: var(--surface);
+}
+
+.client-row-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.client-row-name.is-empty,
+.history-client.is-empty {
+  color: var(--muted);
+  font-style: italic;
+}
+
+.client-row-owing {
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.client-row-meta {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.client-row-status {
+  font-size: 12.5px;
+  color: var(--danger);
+  text-align: right;
+}
+
+.history-frame {
+  flex: 1;
+  overflow: auto;
+  padding: 4px 32px 64px;
+}
+
+.history-sheet {
+  display: grid;
+  gap: 22px;
+  max-width: 860px;
+  margin: 0 auto;
+  padding: 28px 28px 20px;
+  border-radius: 4px;
+  background: var(--surface);
+  box-shadow:
+    0 1px 2px rgba(var(--shadow-rgb), 0.14),
+    0 10px 30px rgba(var(--shadow-rgb), 0.12);
+}
+
+.history-empty {
+  padding-bottom: 32px;
+}
+
+.history-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 24px;
+  align-items: start;
+  padding-bottom: 20px;
+  border-bottom: 1px solid var(--line);
+}
+
+.history-client {
+  margin: 2px 0 4px;
+  font-size: 26px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+
+.history-kpis {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  text-align: right;
+}
+
+.history-kpis div {
+  display: grid;
+  gap: 0;
+}
+
+.history-kpis dt {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.history-kpis dd {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.history-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13.5px;
+}
+
+.history-table thead th {
+  padding: 0 10px 8px 0;
+  border-bottom: 1px solid var(--line-strong);
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--muted);
+  text-align: left;
+}
+
+.history-table tbody th,
+.history-table td {
+  padding: 9px 10px 9px 0;
+  border-bottom: 1px solid var(--line);
+  font-weight: 400;
+  text-align: left;
+  vertical-align: middle;
+}
+
+.history-table .num {
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.history-table th:last-child,
+.history-table td:last-child {
+  padding-right: 0;
+}
+
+.history-number {
+  display: block;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.history-date {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.history-currency {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.status {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 10px;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.status-paid {
+  background: var(--accent-wash);
+  color: var(--good);
+}
+
+.status-unpaid {
+  background: var(--track-soft);
+  color: var(--ink-2);
+}
+
+.status-overdue {
+  background: var(--danger-wash);
+  color: var(--danger);
+}
+
+.history-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+}
+
+.history-actions .button,
+.history-actions .text-button {
+  margin-right: 6px;
+  white-space: nowrap;
+}
+
+/* Importing past invoices */
+
+.dialog.dialog-wide {
+  width: min(1040px, calc(100% - 48px));
+  max-width: none;
+}
+
+.import-table-wrap {
+  max-height: min(56vh, 520px);
+  margin-top: 16px;
+  overflow: auto;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+
+.import-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.import-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 8px 6px 6px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+  text-align: left;
+}
+
+.import-table td {
+  padding: 8px 6px 2px;
+  vertical-align: top;
+}
+
+.import-table tbody {
+  border-bottom: 1px solid var(--line);
+}
+
+.import-table tbody:last-child {
+  border-bottom: 0;
+}
+
+.import-table td:first-child {
+  width: 22px;
+  padding-top: 15px;
+}
+
+.import-table input:not([type="checkbox"]) {
+  height: 30px;
+  font-size: 13px;
+}
+
+.import-table input[type="date"] {
+  width: 128px;
+}
+
+.import-table td:nth-child(2) {
+  width: 120px;
+}
+
+.import-table td:nth-child(3) {
+  min-width: 180px;
+}
+
+.import-table td:nth-child(6) {
+  width: 150px;
+}
+
+.import-file {
+  display: block;
+  max-width: 120px;
+  margin-top: 3px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.import-note td {
+  padding: 0 6px 8px;
+  font-size: 12px;
+}
+
+.import-note-warn {
+  color: var(--warn);
+}
+
+.import-note-danger {
+  color: var(--danger);
+}
+
+.import-note-muted {
+  color: var(--muted);
+}
+
+.is-blocked input:disabled {
+  opacity: 0.7;
+}
+
+.dialog-actions-start {
+  display: flex;
+  gap: 16px;
+  margin-right: auto;
+  white-space: nowrap;
 }
 
 /* Dialog */

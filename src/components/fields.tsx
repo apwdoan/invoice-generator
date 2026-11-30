@@ -276,3 +276,35 @@ export const DownIcon = () => (
     <path d="M3.5 5.5L7 9l3.5-3.5" stroke="currentColor" strokeWidth="1.6" fill="none" strokeLinecap="round" strokeLinejoin="round" />
   </svg>
 );
+
+export const CopyIcon = () => (
+  <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+    <rect x="4.5" y="4.5" width="7" height="7" rx="1.2" stroke="currentColor" strokeWidth="1.4" fill="none" />
+    <path d="M9.5 2.5h-6a1 1 0 0 0-1 1v6" stroke="currentColor" strokeWidth="1.4" fill="none" strokeLinecap="round" />
+  </svg>
+);
+
+export const EditIcon = () => (
+  <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+    <path
+      d="M8.8 3.2l2 2M2.5 11.5l.5-2.5 6.3-6.3a1 1 0 0 1 1.4 0l.6.6a1 1 0 0 1 0 1.4L5 11l-2.5.5z"
+      stroke="currentColor"
+      strokeWidth="1.3"
+      fill="none"
+      strokeLinejoin="round"
+    />
+  </svg>
+);
+
+export const FileIcon = () => (
+  <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+    <path
+      d="M8 1.75H4a1 1 0 0 0-1 1v8.5a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1V4.75L8 1.75zM8 1.75v3h3M5 7.5h4M5 9.5h3"
+      stroke="currentColor"
+      strokeWidth="1.3"
+      fill="none"
+      strokeLinejoin="round"
+      strokeLinecap="round"
+    />
+  </svg>
+);

@@ -1,23 +1,55 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppearanceButton } from "./components/AppearanceButton";
 import { BrandingForm } from "./components/BrandingForm";
+import { ClientInvoices, ClientList } from "./components/ClientHistory";
 import { ConfirmDialog } from "./components/ConfirmDialog";
+import { ImportDialog } from "./components/ImportDialog";
 import { DraftsPanel } from "./components/DraftsPanel";
 import { InvoiceForm } from "./components/InvoiceForm";
 import { PdfPreview } from "./components/PdfPreview";
 import { TaxForm } from "./components/TaxForm";
 import { TaxSummary } from "./components/TaxSummary";
 import { applyAppearance } from "./lib/appearance";
-import { deleteDraft, invoiceLabel, isBlankInvoice, openDraft, saveDraftAndStartNew } from "./lib/drafts";
+import { todayIso } from "./lib/dates";
+import { deleteDraft, invoiceLabel, isBlankInvoice, openDraft, replaceInEditor, saveDraftAndStartNew } from "./lib/drafts";
+import {
+  clientKey,
+  duplicateIntoEditor,
+  groupByClient,
+  importProblem,
+  pendingImportRow,
+  readImportRow,
+  recordFor,
+  recordForImport,
+  type ImportRow,
+} from "./lib/history";
+import { readInvoice } from "./lib/importInvoice";
 import { computeTotals, formatMoney } from "./lib/money";
-import { exportPdf, fileNameOf, inDesktopApp, loadState, openExported, revealExported, safeFileName, saveState } from "./lib/native";
-import { hydrate, initialState, newInvoice, rememberClient } from "./lib/state";
+import {
+  deletePastInvoice,
+  exportPdf,
+  fileNameOf,
+  getPastInvoice,
+  inDesktopApp,
+  listPastInvoices,
+  loadState,
+  openExported,
+  pickInvoicePdfs,
+  recordInvoice,
+  revealExported,
+  safeFileName,
+  saveState,
+  setInvoicePaid,
+} from "./lib/native";
+import { hydrate, hydrateInvoice, initialState, newInvoice, rememberClient } from "./lib/state";
 import { TAX_YEARS } from "./lib/taxRates";
 import { estimateFor } from "./lib/taxSettings";
-import type { AppState, BusinessProfile, Draft, Invoice, PageSize, Settings, TaxSettings } from "./lib/types";
+import type { AppState, BusinessProfile, Draft, Invoice, PageSize, PastInvoice, Settings, TaxSettings } from "./lib/types";
+import { extractPdfText } from "./pdf/pdfText";
+import "./pdf/pdfWorker";
 import { renderInvoicePdf } from "./pdf/render";
 
-type Tab = "invoice" | "drafts" | "branding" | "tax";
+type Tab = "invoice" | "drafts" | "clients" | "branding" | "tax";
 type SaveStatus = "idle" | "saving" | "saved" | "error";
 type Notice = { kind: "exported"; path: string } | { kind: "error" | "info"; message: string };
 
@@ -37,8 +69,23 @@ export default function App() {
   const [notice, setNotice] = useState<Notice | null>(null);
   const [confirmNew, setConfirmNew] = useState(false);
   const [deleting, setDeleting] = useState<Draft | null>(null);
+  // Past invoices from the history database; null until loaded.
+  const [history, setHistory] = useState<PastInvoice[] | null>(null);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const [selectedClient, setSelectedClient] = useState<string | null>(null);
+  const [removingPast, setRemovingPast] = useState<PastInvoice | null>(null);
+  // PDFs being imported and reviewed; null when the import dialog is closed.
+  const [importRows, setImportRows] = useState<ImportRow[] | null>(null);
+  const [importing, setImporting] = useState(false);
+  // Bumped when an import starts or is cancelled, so a cancelled one stops reading files.
+  const importRun = useRef(0);
   const loaded = useRef(false);
   const editorScroll = useRef<HTMLDivElement>(null);
+  // The latest state, for handlers that finish after an await.
+  const stateRef = useRef(state);
+  useEffect(() => {
+    stateRef.current = state;
+  }, [state]);
 
   // Load saved data once.
   useEffect(() => {
@@ -49,6 +96,24 @@ export default function App() {
         setNotice({ kind: "error", message: `Saved data could not be loaded: ${errorText(err)}` });
       });
   }, []);
+
+  const refreshHistory = useCallback(
+    () =>
+      listPastInvoices()
+        .then((list) => {
+          setHistory(list);
+          setHistoryError(null);
+        })
+        .catch((err) => {
+          setHistory((h) => h ?? []);
+          setHistoryError(errorText(err));
+        }),
+    [],
+  );
+
+  useEffect(() => {
+    void refreshHistory();
+  }, [refreshHistory]);
 
   // Autosave shortly after each change.
   useEffect(() => {
@@ -113,6 +178,8 @@ export default function App() {
   const onPreviewError = useCallback((message: string) => setPreviewError(message), []);
 
   const totals = useMemo(() => (invoice ? computeTotals(invoice) : null), [invoice]);
+  const clients = useMemo(() => groupByClient(history ?? []), [history]);
+  const shownClient = clients.find((c) => c.key === selectedClient) ?? clients[0] ?? null;
   const taxSettings = state?.tax;
   const estimate = useMemo(() => (taxSettings ? estimateFor(taxSettings) : null), [taxSettings]);
 
@@ -130,13 +197,22 @@ export default function App() {
       if (path) {
         setNotice({ kind: "exported", path });
         setState((s) => (s ? { ...s, clients: rememberClient(s.clients, s.invoice.client) } : s));
+        try {
+          await recordInvoice(recordFor(state.invoice, path));
+          void refreshHistory();
+        } catch (err) {
+          setNotice({
+            kind: "error",
+            message: `${fileNameOf(path)} was exported, but couldn't be added to the client's history: ${errorText(err)}`,
+          });
+        }
       }
     } catch (err) {
       setNotice({ kind: "error", message: `The PDF was not saved: ${errorText(err)}` });
     } finally {
       setExporting(false);
     }
-  }, [state, exporting]);
+  }, [state, exporting, refreshHistory]);
 
   // Cmd/Ctrl+E exports.
   useEffect(() => {
@@ -185,6 +261,137 @@ export default function App() {
     setState((s) => (s ? openDraft(s, id) : s));
     setNotice({ kind: "info", message: parked ? `Opened ${opened}. ${parked} was saved to drafts` : `Opened ${opened}` });
     showInvoiceTab();
+  };
+
+  /** Loads a past invoice's full contents, filled in like any saved invoice. */
+  const loadPast = async (entry: PastInvoice): Promise<Invoice | null> => {
+    const current = stateRef.current;
+    if (!current) return null;
+    try {
+      const raw: unknown = JSON.parse(await getPastInvoice(entry.id));
+      return hydrateInvoice(raw, newInvoice(current.profile, current.settings));
+    } catch (err) {
+      setNotice({ kind: "error", message: `${entry.number || "That invoice"} couldn't be opened: ${errorText(err)}` });
+      return null;
+    }
+  };
+
+  /** Imported invoices were rebuilt from a PDF, so they're worth a look before reuse. */
+  const checkImported = (entry: PastInvoice) => (entry.imported ? ". It was read from a PDF, so check its items" : "");
+
+  /** Opens a past invoice as it was, to correct and export again (which updates its record). */
+  const handleOpenPast = async (entry: PastInvoice) => {
+    const past = await loadPast(entry);
+    const current = stateRef.current;
+    if (!past || !current) return;
+    const parked = isBlankInvoice(current.invoice) ? null : invoiceLabel(current.invoice);
+    setState(replaceInEditor(current, past));
+    setNotice({
+      kind: "info",
+      message: `Opened ${invoiceLabel(past)}${parked ? `. ${parked} was saved to drafts` : ""}. Exporting it again updates its record${checkImported(entry)}`,
+    });
+    showInvoiceTab();
+  };
+
+  /** Starts a new invoice from a past one: same client and items, next number, today's date. */
+  const handleDuplicatePast = async (entry: PastInvoice) => {
+    const past = await loadPast(entry);
+    const current = stateRef.current;
+    if (!past || !current) return;
+    const parked = isBlankInvoice(current.invoice) ? null : invoiceLabel(current.invoice);
+    const next = duplicateIntoEditor(current, past);
+    setState(next);
+    setNotice({
+      kind: "info",
+      message: `Started ${invoiceLabel(next.invoice)} from ${invoiceLabel(past)}${parked ? `. ${parked} was saved to drafts` : ""}${checkImported(entry)}`,
+    });
+    showInvoiceTab();
+  };
+
+  /** Picks PDFs, then reads them one by one into the review dialog. */
+  const startImport = async () => {
+    let picked;
+    try {
+      picked = await pickInvoicePdfs();
+    } catch (err) {
+      setNotice({ kind: "error", message: `The PDFs couldn't be opened: ${errorText(err)}` });
+      return;
+    }
+    if (picked.length === 0) return;
+    const run = ++importRun.current;
+    const rows = picked.map((file, i) => pendingImportRow(`${run}-${i}`, file.name, file.path));
+    setImportRows(rows);
+    for (const [i, file] of picked.entries()) {
+      const current = stateRef.current;
+      if (importRun.current !== run || !current) return;
+      let patch: Partial<ImportRow>;
+      try {
+        const read = readInvoice(await extractPdfText(await file.read()), newInvoice(current.profile, current.settings));
+        patch = readImportRow(read);
+      } catch (err) {
+        patch = { status: "failed", error: `It couldn't be read: ${errorText(err)}` };
+      }
+      if (importRun.current !== run) return;
+      const key = rows[i].key;
+      setImportRows((list) => list && list.map((row) => (row.key === key ? { ...row, ...patch } : row)));
+    }
+  };
+
+  const cancelImport = () => {
+    importRun.current++;
+    setImportRows(null);
+  };
+
+  const setAllImportsPaid = (paid: boolean) =>
+    setImportRows(
+      (list) =>
+        list &&
+        list.map((row) =>
+          row.status !== "read" ? row : { ...row, paidOn: paid ? row.paidOn || row.dueDate || row.issueDate : "" },
+        ),
+    );
+
+  const handleImport = async () => {
+    if (!importRows) return;
+    const ready = importRows.filter((row) => row.include && importProblem(row, importRows, history ?? []) === null);
+    setImporting(true);
+    let added = 0;
+    let skipped = 0;
+    const failed: string[] = [];
+    for (const row of ready) {
+      try {
+        if (await recordInvoice(recordForImport(row))) added++;
+        else skipped++;
+      } catch (err) {
+        failed.push(`${row.fileName} (${errorText(err)})`);
+      }
+    }
+    importRun.current++;
+    setImporting(false);
+    setImportRows(null);
+    await refreshHistory();
+    if (ready[0]) setSelectedClient(clientKey(ready[0].clientName));
+    const summary = `Imported ${added === 1 ? "1 invoice" : `${added} invoices`}${skipped ? `; ${skipped} already in the history` : ""}`;
+    setNotice(
+      failed.length > 0
+        ? { kind: "error", message: `${summary}. These couldn't be added: ${failed.join(", ")}` }
+        : { kind: "info", message: summary },
+    );
+  };
+
+  const handleSetPaid = (entry: PastInvoice, paid: boolean) => {
+    setInvoicePaid(entry.id, paid ? todayIso() : null)
+      .then(refreshHistory)
+      .catch((err) => setNotice({ kind: "error", message: `${entry.number} couldn't be updated: ${errorText(err)}` }));
+  };
+
+  const handleRemovePast = () => {
+    if (!removingPast) return;
+    const entry = removingPast;
+    setRemovingPast(null);
+    deletePastInvoice(entry.id)
+      .then(refreshHistory)
+      .catch((err) => setNotice({ kind: "error", message: `${entry.number} couldn't be removed: ${errorText(err)}` }));
   };
 
   const handleDeleteDraft = () => {
@@ -245,6 +452,9 @@ export default function App() {
               Saved drafts
               {state.drafts.length > 0 && <span className="tab-count">{state.drafts.length}</span>}
             </button>
+            <button type="button" role="tab" aria-selected={tab === "clients"} onClick={() => setTab("clients")}>
+              Clients
+            </button>
             <button type="button" role="tab" aria-selected={tab === "branding"} onClick={() => setTab("branding")}>
               Branding
             </button>
@@ -255,6 +465,15 @@ export default function App() {
           <div className="editor-scroll" ref={editorScroll}>
             {tab === "tax" ? (
               <TaxForm settings={state.tax} estimate={estimate} onChange={updateTax} />
+            ) : tab === "clients" ? (
+              <ClientList
+                clients={clients}
+                loading={history === null}
+                error={historyError}
+                selected={shownClient?.key ?? null}
+                onSelect={setSelectedClient}
+                onImport={() => void startImport()}
+              />
             ) : tab === "drafts" ? (
               <DraftsPanel
                 invoice={state.invoice}
@@ -293,7 +512,10 @@ export default function App() {
           </div>
         </aside>
 
-        <section className="desk" aria-label={tab === "tax" ? "Tax estimate" : "Preview"}>
+        <section
+          className="desk"
+          aria-label={tab === "tax" ? "Tax estimate" : tab === "clients" ? "Past invoices" : "Preview"}
+        >
           {tab === "tax" && (
             <div className="desk-view">
               <div className="desk-toolbar">
@@ -304,8 +526,24 @@ export default function App() {
               <TaxSummary estimate={estimate} invoice={state.invoice} totals={totals} />
             </div>
           )}
+          {tab === "clients" && (
+            <div className="desk-view">
+              <div className="desk-toolbar">
+                <span className="page-count">Past invoices, recorded each time you export a PDF</span>
+              </div>
+              <ClientInvoices
+                client={shownClient}
+                canOpenFiles={inDesktopApp}
+                onSetPaid={handleSetPaid}
+                onOpen={(entry) => void handleOpenPast(entry)}
+                onDuplicate={(entry) => void handleDuplicatePast(entry)}
+                onShowPdf={(entry) => entry.filePath && runFileAction(openExported, entry.filePath)}
+                onDelete={setRemovingPast}
+              />
+            </div>
+          )}
           {/* Kept mounted while hidden, so the preview is already drawn when you come back. */}
-          <div className="desk-view" hidden={tab === "tax"}>
+          <div className="desk-view" hidden={tab === "tax" || tab === "clients"}>
             <div className="desk-toolbar">
               <span className="page-count">
                 {layout.pages} {layout.pages === 1 ? "page" : "pages"}
@@ -410,6 +648,32 @@ export default function App() {
         onCancel={() => setDeleting(null)}
       >
         <p>Its client, line items and notes will be deleted. This can't be undone.</p>
+      </ConfirmDialog>
+
+      <ImportDialog
+        rows={importRows}
+        history={history ?? []}
+        importing={importing}
+        onChange={(key, patch) =>
+          setImportRows((list) => list && list.map((row) => (row.key === key ? { ...row, ...patch } : row)))
+        }
+        onSetAllPaid={setAllImportsPaid}
+        onCancel={cancelImport}
+        onImport={() => void handleImport()}
+      />
+
+      <ConfirmDialog
+        open={removingPast !== null}
+        title={removingPast ? `Remove ${removingPast.number || "this invoice"} from the history?` : "Remove from the history?"}
+        confirmLabel="Remove"
+        danger
+        onConfirm={handleRemovePast}
+        onCancel={() => setRemovingPast(null)}
+      >
+        <p>
+          It will no longer count toward {removingPast?.clientName || "the client"}'s totals. The PDF stays wherever you saved
+          it.
+        </p>
       </ConfirmDialog>
     </div>
   );
