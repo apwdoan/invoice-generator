@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useId, useRef, type ReactNode } from "react";
 
 interface Props {
   open: boolean;
@@ -7,10 +7,16 @@ interface Props {
   confirmLabel: string;
   onConfirm: () => void;
   onCancel: () => void;
+  /** A second way forward, shown between Cancel and the main action. */
+  secondaryLabel?: string;
+  onSecondary?: () => void;
+  /** The main action can't be undone: it is shown in red, and Cancel has the focus instead. */
+  danger?: boolean;
 }
 
-export function ConfirmDialog({ open, title, children, confirmLabel, onConfirm, onCancel }: Props) {
+export function ConfirmDialog({ open, title, children, confirmLabel, onConfirm, onCancel, secondaryLabel, onSecondary, danger }: Props) {
   const ref = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
 
   useEffect(() => {
     const dialog = ref.current;
@@ -23,19 +29,24 @@ export function ConfirmDialog({ open, title, children, confirmLabel, onConfirm, 
     <dialog
       ref={ref}
       className="dialog"
-      aria-labelledby="dialog-title"
+      aria-labelledby={titleId}
       onCancel={(e) => {
         e.preventDefault();
         onCancel();
       }}
     >
-      <h2 id="dialog-title">{title}</h2>
+      <h2 id={titleId}>{title}</h2>
       <div className="dialog-body">{children}</div>
       <div className="dialog-actions">
-        <button type="button" className="button" onClick={onCancel}>
+        <button type="button" className="button" onClick={onCancel} autoFocus={danger}>
           Cancel
         </button>
-        <button type="button" className="button button-primary" onClick={onConfirm} autoFocus>
+        {secondaryLabel && onSecondary && (
+          <button type="button" className="button" onClick={onSecondary}>
+            {secondaryLabel}
+          </button>
+        )}
+        <button type="button" className={`button ${danger ? "button-danger" : "button-primary"}`} onClick={onConfirm} autoFocus={!danger}>
           {confirmLabel}
         </button>
       </div>

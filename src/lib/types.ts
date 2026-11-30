@@ -129,11 +129,21 @@ export interface TaxSettings {
   gstOnExpenses: string;
 }
 
+/** An invoice put aside to finish later, with its client, line items and everything else kept as they were. */
+export interface Draft {
+  id: string;
+  /** When it was put aside, as an ISO timestamp. */
+  savedAt: string;
+  invoice: Invoice;
+}
+
 export interface AppState {
   version: 2;
   profile: BusinessProfile;
   settings: Settings;
   invoice: Invoice;
+  /** Invoices put aside, most recent first. The one in the editor is never among them. */
+  drafts: Draft[];
   clients: Client[];
   tax: TaxSettings;
 }

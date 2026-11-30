@@ -6,6 +6,7 @@ A desktop app for making branded invoices and exporting them as PDFs. Built with
 - **Line items:** a description plus optional details, which can run to several lines (press Enter for each). Bill each item by the hour (hours × hourly rate), as a flat rate, or per unit (quantity × unit price). The invoice's columns adapt: all-hourly invoices show an Hours column, and an invoice of only flat-rate items shows just the amounts. Or switch the invoice to one flat rate: the items are listed without prices and a single amount covers them all.
 - **Payment terms:** due immediately, net any number of days (the due date follows the issue date), or a custom due date.
 - **Clients:** name, contact person, address, email and phone, saved for reuse on later invoices.
+- **Saved drafts:** put an invoice aside, client and line items and all, and start the next one. New invoice offers to save the current one as a draft, and the Saved drafts tab lists them with their items and totals. Opening a draft swaps it with the invoice in the editor, so nothing you've typed is lost; a blank invoice is simply let go, and gives its number back.
 - **GST/HST number:** printed under your contact details, with a format check for Canadian numbers (`123456789 RT0001`). An optional second registration number covers QST or PST.
 - **Taxes:** presets for every province and territory, or any custom combination. Items can be marked as not taxable (reimbursed expenses, for example).
 - **Live preview:** the preview is the real PDF drawn with pdf.js, so what you see is exactly what gets exported.
@@ -13,7 +14,7 @@ A desktop app for making branded invoices and exporting them as PDFs. Built with
 - **PDF export:** native save dialog, then Open or Show in folder. Letter or A4.
 - **Tax estimate:** how much of each invoice to set aside for income tax and CPP/QPP, and how much GST/HST to remit, for every province and territory.
 - **Light and dark:** the app follows your system's theme, or the button in the top bar sets Light or Dark. The invoice and its preview stay white, as they print.
-- **Remembers things:** branding, numbering, saved clients, the current draft and the tax estimate's inputs are saved automatically.
+- **Remembers things:** branding, numbering, saved clients, the invoice in the editor, saved drafts and the tax estimate's inputs are saved automatically.
 
 ## Run it
 
@@ -107,12 +108,13 @@ Saves are atomic (write to a temp file, then rename). If the file is ever unread
 ```
 src/
   App.tsx                 Layout, autosave, preview and export flow
-  components/             Invoice, Branding and Tax estimate forms, line items, PDF preview, tax summary
+  components/             Invoice, Saved drafts, Branding and Tax estimate panels, line items, PDF preview, tax summary
   lib/
     palette.ts            Finds a logo's main colours and assigns them to roles
     color.ts              Contrast, CIELAB and OKLCH helpers
     money.ts              Integer-cent arithmetic and currency formatting
     state.ts              Defaults, tax presets, numbering, loading older saves
+    drafts.ts             Saving, opening and deleting drafts
     native.ts             The bridge to Rust (with browser fallbacks)
     registration.ts       GST/HST number checks
     logo.ts               Normalises uploaded logos for embedding
@@ -129,6 +131,7 @@ src-tauri/
   tauri.conf.json         Window, CSP and bundle settings
 scripts/sample-pdf.tsx    Renders a sample invoice without the app
 scripts/tax.test.ts       Checks the tax estimate (npm test)
+scripts/drafts.test.ts    Checks drafts and loading saves with them (npm test)
 ```
 
 The PDF is generated in the webview with `@react-pdf/renderer`, then sent to Rust as raw bytes. Rust shows the save dialog and writes the file, so the webview has no general file system access. Open and Show in folder only work on files exported during the current session.

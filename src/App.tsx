@@ -2,22 +2,24 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppearanceButton } from "./components/AppearanceButton";
 import { BrandingForm } from "./components/BrandingForm";
 import { ConfirmDialog } from "./components/ConfirmDialog";
+import { DraftsPanel } from "./components/DraftsPanel";
 import { InvoiceForm } from "./components/InvoiceForm";
 import { PdfPreview } from "./components/PdfPreview";
 import { TaxForm } from "./components/TaxForm";
 import { TaxSummary } from "./components/TaxSummary";
 import { applyAppearance } from "./lib/appearance";
+import { deleteDraft, invoiceLabel, isBlankInvoice, openDraft, saveDraftAndStartNew } from "./lib/drafts";
 import { computeTotals, formatMoney } from "./lib/money";
 import { exportPdf, fileNameOf, inDesktopApp, loadState, openExported, revealExported, safeFileName, saveState } from "./lib/native";
 import { hydrate, initialState, newInvoice, rememberClient } from "./lib/state";
 import { TAX_YEARS } from "./lib/taxRates";
 import { estimateFor } from "./lib/taxSettings";
-import type { AppState, BusinessProfile, Invoice, PageSize, Settings, TaxSettings } from "./lib/types";
+import type { AppState, BusinessProfile, Draft, Invoice, PageSize, Settings, TaxSettings } from "./lib/types";
 import { renderInvoicePdf } from "./pdf/render";
 
-type Tab = "invoice" | "branding" | "tax";
+type Tab = "invoice" | "drafts" | "branding" | "tax";
 type SaveStatus = "idle" | "saving" | "saved" | "error";
-type Notice = { kind: "exported"; path: string } | { kind: "error"; message: string };
+type Notice = { kind: "exported"; path: string } | { kind: "error" | "info"; message: string };
 
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
@@ -34,6 +36,7 @@ export default function App() {
   const [exporting, setExporting] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [confirmNew, setConfirmNew] = useState(false);
+  const [deleting, setDeleting] = useState<Draft | null>(null);
   const loaded = useRef(false);
   const editorScroll = useRef<HTMLDivElement>(null);
 
@@ -151,9 +154,17 @@ export default function App() {
     action(path).catch((err) => setNotice({ kind: "error", message: `Could not open ${fileNameOf(path)}: ${errorText(err)}` }));
   };
 
-  const startNewInvoice = () => {
+  const showInvoiceTab = () => {
+    setTab("invoice");
+    editorScroll.current?.scrollTo({ top: 0 });
+  };
+
+  /** Starts the next invoice, keeping the current one in Saved drafts when asked to (and it isn't blank). */
+  const startNewInvoice = (keepAsDraft: boolean) => {
+    const kept = state && keepAsDraft && !isBlankInvoice(state.invoice) ? invoiceLabel(state.invoice) : null;
     setState((s) => {
       if (!s) return s;
+      if (keepAsDraft) return saveDraftAndStartNew(s);
       return {
         ...s,
         invoice: newInvoice(s.profile, s.settings, s.invoice),
@@ -161,9 +172,26 @@ export default function App() {
       };
     });
     setConfirmNew(false);
-    setNotice(null);
-    setTab("invoice");
-    editorScroll.current?.scrollTo({ top: 0 });
+    setNotice(kept ? { kind: "info", message: `${kept} was saved to drafts` } : null);
+    showInvoiceTab();
+  };
+
+  const handleOpenDraft = (id: string) => {
+    if (!state) return;
+    const draft = state.drafts.find((d) => d.id === id);
+    if (!draft) return;
+    const opened = invoiceLabel(draft.invoice);
+    const parked = isBlankInvoice(state.invoice) ? null : invoiceLabel(state.invoice);
+    setState((s) => (s ? openDraft(s, id) : s));
+    setNotice({ kind: "info", message: parked ? `Opened ${opened}. ${parked} was saved to drafts` : `Opened ${opened}` });
+    showInvoiceTab();
+  };
+
+  const handleDeleteDraft = () => {
+    if (!deleting) return;
+    const id = deleting.id;
+    setState((s) => (s ? deleteDraft(s, id) : s));
+    setDeleting(null);
   };
 
   if (!state || !totals || !estimate) {
@@ -213,6 +241,10 @@ export default function App() {
             <button type="button" role="tab" aria-selected={tab === "invoice"} onClick={() => setTab("invoice")}>
               Invoice
             </button>
+            <button type="button" role="tab" aria-selected={tab === "drafts"} onClick={() => setTab("drafts")}>
+              Saved drafts
+              {state.drafts.length > 0 && <span className="tab-count">{state.drafts.length}</span>}
+            </button>
             <button type="button" role="tab" aria-selected={tab === "branding"} onClick={() => setTab("branding")}>
               Branding
             </button>
@@ -223,6 +255,14 @@ export default function App() {
           <div className="editor-scroll" ref={editorScroll}>
             {tab === "tax" ? (
               <TaxForm settings={state.tax} estimate={estimate} onChange={updateTax} />
+            ) : tab === "drafts" ? (
+              <DraftsPanel
+                invoice={state.invoice}
+                drafts={state.drafts}
+                onSaveAndStartNew={() => startNewInvoice(true)}
+                onOpen={handleOpenDraft}
+                onDelete={setDeleting}
+              />
             ) : tab === "invoice" ? (
               <InvoiceForm
                 invoice={state.invoice}
@@ -331,17 +371,45 @@ export default function App() {
         </section>
       </main>
 
+      {isBlankInvoice(state.invoice) ? (
+        <ConfirmDialog
+          open={confirmNew}
+          title="Start a new invoice?"
+          confirmLabel="Start new invoice"
+          onConfirm={() => startNewInvoice(false)}
+          onCancel={() => setConfirmNew(false)}
+        >
+          <p>
+            {invoiceLabel(state.invoice)} will be cleared from the editor. Your branding, saved clients and drafts stay as they
+            are.
+          </p>
+        </ConfirmDialog>
+      ) : (
+        <ConfirmDialog
+          open={confirmNew}
+          title="Start a new invoice?"
+          confirmLabel="Save draft and start new"
+          onConfirm={() => startNewInvoice(true)}
+          secondaryLabel="Discard"
+          onSecondary={() => startNewInvoice(false)}
+          onCancel={() => setConfirmNew(false)}
+        >
+          <p>
+            Save {invoiceLabel(state.invoice)} to Saved drafts to finish it later, with its client and line items, or discard
+            it. Your branding and saved clients stay as they are.
+          </p>
+        </ConfirmDialog>
+      )}
+
       <ConfirmDialog
-        open={confirmNew}
-        title="Start a new invoice?"
-        confirmLabel="Start new invoice"
-        onConfirm={startNewInvoice}
-        onCancel={() => setConfirmNew(false)}
+        open={deleting !== null}
+        title={deleting ? `Delete draft ${invoiceLabel(deleting.invoice)}?` : "Delete draft?"}
+        confirmLabel="Delete draft"
+        danger
+        onConfirm={handleDeleteDraft}
+        onCancel={() => setDeleting(null)}
       >
-        <p>
-          {state.invoice.number} will be cleared from the editor, so export it first if you still need it. Your branding and
-          saved clients stay as they are.
-        </p>
+        <p>Its client, line items and notes will be deleted. This can't be undone.</p>
       </ConfirmDialog>
     </div>
   );

@@ -8,6 +8,7 @@ import type {
   Billing,
   BusinessProfile,
   Client,
+  Draft,
   Invoice,
   LineItem,
   Logo,
@@ -233,6 +234,7 @@ export function initialState(defaults: BusinessProfile = defaultProfile): AppSta
     profile: { ...defaults },
     settings: { ...settings, nextNumber: settings.nextNumber + 1 },
     invoice,
+    drafts: [],
     clients: [],
     tax: defaultTaxSettings(invoice, defaults),
   };
@@ -281,13 +283,23 @@ export function hydrate(raw: unknown, defaults: BusinessProfile = defaultProfile
   const settings = { ...base.settings, ...(isObject(raw.settings) ? raw.settings : {}) } as Settings;
   if (!["system", "light", "dark"].includes(settings.appearance)) settings.appearance = "system";
   if (typeof settings.fitOnePage !== "boolean") settings.fitOnePage = true;
-  const rawInvoice = isObject(raw.invoice) ? raw.invoice : {};
+  const invoice = hydrateInvoice(raw.invoice, base.invoice);
+  const drafts = hydrateDrafts(raw.drafts, base.invoice);
+  const clients = Array.isArray(raw.clients)
+    ? (raw.clients.filter(isObject).map((c) => ({ ...emptyClient(), ...c })) as Client[])
+    : [];
+  return { version: 2, profile, settings, invoice, drafts, clients, tax: hydrateTax(raw.tax, invoice, profile) };
+}
+
+/** Fills in an invoice from a saved file, for the one in the editor and for each draft. */
+function hydrateInvoice(raw: unknown, base: Invoice): Invoice {
+  const rawInvoice = isObject(raw) ? raw : {};
   // Fixed terms ("net15", "net30", "net45", "net60") became Net with a number of days.
   const fixedNet = /^net(\d+)$/.exec(String(rawInvoice.terms ?? ""));
-  const invoice = {
-    ...base.invoice,
+  return {
+    ...base,
     ...rawInvoice,
-    terms: fixedNet ? "net" : isTerms(rawInvoice.terms) ? rawInvoice.terms : base.invoice.terms,
+    terms: fixedNet ? "net" : isTerms(rawInvoice.terms) ? rawInvoice.terms : base.terms,
     netDays: fixedNet ? fixedNet[1] : typeof rawInvoice.netDays === "string" ? rawInvoice.netDays : DEFAULT_NET_DAYS,
     pricing: rawInvoice.pricing === "flat" ? "flat" : "items",
     flatFee: typeof rawInvoice.flatFee === "string" ? rawInvoice.flatFee : "",
@@ -297,15 +309,30 @@ export function hydrate(raw: unknown, defaults: BusinessProfile = defaultProfile
       ? rawInvoice.items
           .filter(isObject)
           .map((item) => ({ ...emptyItem(), ...item, billing: isBilling(item.billing) ? item.billing : "unit" }))
-      : base.invoice.items,
+      : base.items,
     taxes: Array.isArray(rawInvoice.taxes)
       ? rawInvoice.taxes.filter(isObject).map((t) => ({ id: newId(), label: "", rate: "", ...t }))
-      : base.invoice.taxes,
+      : base.taxes,
   } as Invoice;
-  const clients = Array.isArray(raw.clients)
-    ? (raw.clients.filter(isObject).map((c) => ({ ...emptyClient(), ...c })) as Client[])
-    : [];
-  return { version: 2, profile, settings, invoice, clients, tax: hydrateTax(raw.tax, invoice, profile) };
+}
+
+/** Saves from before drafts existed have none. Entries without an invoice are dropped. */
+function hydrateDrafts(raw: unknown, base: Invoice): Draft[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  return raw.filter(isObject).flatMap((d) => {
+    if (!isObject(d.invoice)) return [];
+    let id = typeof d.id === "string" && d.id ? d.id : newId();
+    if (seen.has(id)) id = newId();
+    seen.add(id);
+    return [
+      {
+        id,
+        savedAt: typeof d.savedAt === "string" ? d.savedAt : "",
+        invoice: hydrateInvoice(d.invoice, base),
+      },
+    ];
+  });
 }
 
 /** Adds or refreshes a client in the saved list, matched by name. Most recent first. */
