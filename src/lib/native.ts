@@ -1,6 +1,7 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { clientKey, newestFirst } from "./history";
-import type { NewPastInvoice, PastInvoice } from "./types";
+import { baseName, receiptKind, receiptProblem } from "./receipts";
+import type { NewPastInvoice, PastInvoice, Receipt } from "./types";
 
 /**
  * Everything that touches the desktop lives here. When the UI runs in a plain
@@ -82,7 +83,14 @@ export function fileNameOf(path: string): string {
  */
 
 const HISTORY_KEY = "invoice-generator-history";
-type StoredPast = PastInvoice & { invoiceJson: string };
+type StoredPast = Omit<PastInvoice, "receiptCount"> & { invoiceJson: string };
+
+/**
+ * Receipts in a plain browser live only in memory until the page reloads: files are
+ * too big for localStorage, and the browser mode is only for working on the interface.
+ */
+const memoryReceipts: { receipt: Receipt; bytes: Uint8Array }[] = [];
+let nextReceiptId = 1;
 
 function readHistory(): StoredPast[] {
   try {
@@ -102,7 +110,7 @@ function writeHistory(list: StoredPast[]) {
 }
 
 function withoutInvoice({ invoiceJson: _, ...entry }: StoredPast): PastInvoice {
-  return entry;
+  return { ...entry, receiptCount: memoryReceipts.filter((r) => r.receipt.invoiceId === entry.id).length };
 }
 
 /**
@@ -187,8 +195,70 @@ export async function pickInvoicePdfs(): Promise<PickedPdf[]> {
   });
 }
 
-/** Removes an invoice from the history. Its PDF stays where it is. */
+/** Removes an invoice from the history, with its receipts. Its PDF stays where it is. */
 export async function deletePastInvoice(id: number): Promise<void> {
   if (inDesktopApp) return invoke("delete_past_invoice", { id });
   writeHistory(readHistory().filter((e) => e.id !== id));
+  for (let i = memoryReceipts.length - 1; i >= 0; i--) if (memoryReceipts[i].receipt.invoiceId === id) memoryReceipts.splice(i, 1);
+}
+
+/** Attaches a payment receipt to a past invoice. The app keeps its own copy of the file. */
+export async function addReceipt(invoiceId: number, name: string, bytes: Uint8Array): Promise<Receipt> {
+  if (inDesktopApp) {
+    // Header values must be ASCII, so the name travels URI-encoded.
+    return invoke<Receipt>("add_receipt", bytes, {
+      headers: { "x-invoice-id": String(invoiceId), "x-file-name": encodeURIComponent(name) },
+    });
+  }
+  const problem = receiptProblem(name, bytes.length);
+  if (problem) throw new Error(problem);
+  if (!readHistory().some((e) => e.id === invoiceId)) throw new Error("That invoice is no longer in the history");
+  const receipt: Receipt = {
+    id: nextReceiptId++,
+    invoiceId,
+    fileName: baseName(name),
+    kind: receiptKind(name) ?? "application/octet-stream",
+    size: bytes.length,
+    addedAt: new Date().toISOString().replace(/\.\d+Z$/, "Z"),
+  };
+  memoryReceipts.push({ receipt, bytes });
+  return receipt;
+}
+
+/** An invoice's receipts, in the order they were attached. */
+export async function listReceipts(invoiceId: number): Promise<Receipt[]> {
+  if (inDesktopApp) return invoke<Receipt[]>("list_receipts", { invoiceId });
+  return memoryReceipts.filter((r) => r.receipt.invoiceId === invoiceId).map((r) => r.receipt);
+}
+
+function memoryReceipt(id: number) {
+  const found = memoryReceipts.find((r) => r.receipt.id === id);
+  if (!found) throw new Error("That receipt is no longer attached");
+  return found;
+}
+
+/** A receipt's contents, for showing pictures. */
+export async function readReceipt(id: number): Promise<Uint8Array> {
+  if (inDesktopApp) return new Uint8Array(await invoke<ArrayBuffer>("read_receipt", { id }));
+  return memoryReceipt(id).bytes;
+}
+
+/** Opens a receipt in the system's default app (in a browser, a new tab). */
+export async function openReceipt(id: number): Promise<void> {
+  if (inDesktopApp) return invoke("open_receipt", { id });
+  const { receipt, bytes } = memoryReceipt(id);
+  const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: receipt.kind }));
+  window.open(url, "_blank");
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+/** Shows a receipt's copy in Finder / File Explorer. Only in the desktop app. */
+export async function revealReceipt(id: number): Promise<void> {
+  if (inDesktopApp) await invoke("reveal_receipt", { id });
+}
+
+/** Detaches a receipt and deletes the app's copy of it. */
+export async function deleteReceipt(id: number): Promise<void> {
+  if (inDesktopApp) return invoke("delete_receipt", { id });
+  memoryReceipts.splice(memoryReceipts.indexOf(memoryReceipt(id)), 1);
 }

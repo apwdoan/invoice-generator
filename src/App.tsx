@@ -4,6 +4,7 @@ import { BrandingForm } from "./components/BrandingForm";
 import { ClientInvoices, ClientList } from "./components/ClientHistory";
 import { ConfirmDialog } from "./components/ConfirmDialog";
 import { ImportDialog } from "./components/ImportDialog";
+import { ReceiptsDialog } from "./components/ReceiptsDialog";
 import { DraftsPanel } from "./components/DraftsPanel";
 import { InvoiceForm } from "./components/InvoiceForm";
 import { PdfPreview } from "./components/PdfPreview";
@@ -51,7 +52,11 @@ import { renderInvoicePdf } from "./pdf/render";
 
 type Tab = "invoice" | "drafts" | "clients" | "branding" | "tax";
 type SaveStatus = "idle" | "saving" | "saved" | "error";
-type Notice = { kind: "exported"; path: string } | { kind: "error" | "info"; message: string };
+type Notice =
+  | { kind: "exported"; path: string }
+  | { kind: "error" | "info"; message: string }
+  // An invoice was just marked paid, so attaching its receipt is offered.
+  | { kind: "paid"; message: string; entry: PastInvoice };
 
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
@@ -74,6 +79,8 @@ export default function App() {
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [selectedClient, setSelectedClient] = useState<string | null>(null);
   const [removingPast, setRemovingPast] = useState<PastInvoice | null>(null);
+  // The past invoice whose payment receipts are open, if any.
+  const [receiptsFor, setReceiptsFor] = useState<PastInvoice | null>(null);
   // PDFs being imported and reviewed; null when the import dialog is closed.
   const [importRows, setImportRows] = useState<ImportRow[] | null>(null);
   const [importing, setImporting] = useState(false);
@@ -380,8 +387,15 @@ export default function App() {
   };
 
   const handleSetPaid = (entry: PastInvoice, paid: boolean) => {
-    setInvoicePaid(entry.id, paid ? todayIso() : null)
-      .then(refreshHistory)
+    const paidOn = paid ? todayIso() : null;
+    setInvoicePaid(entry.id, paidOn)
+      .then(() => {
+        void refreshHistory();
+        // Payment just came in, so this is when its receipt is to hand.
+        if (paidOn && entry.receiptCount === 0) {
+          setNotice({ kind: "paid", message: `${entry.number || "The invoice"} is marked paid`, entry: { ...entry, paidOn } });
+        }
+      })
       .catch((err) => setNotice({ kind: "error", message: `${entry.number} couldn't be updated: ${errorText(err)}` }));
   };
 
@@ -539,6 +553,7 @@ export default function App() {
                 onDuplicate={(entry) => void handleDuplicatePast(entry)}
                 onShowPdf={(entry) => entry.filePath && runFileAction(openExported, entry.filePath)}
                 onDelete={setRemovingPast}
+                onReceipts={setReceiptsFor}
               />
             </div>
           )}
@@ -595,6 +610,20 @@ export default function App() {
                       </button>
                     </>
                   )}
+                </>
+              ) : notice.kind === "paid" ? (
+                <>
+                  <span>{notice.message}</span>
+                  <button
+                    type="button"
+                    className="text-button"
+                    onClick={() => {
+                      setReceiptsFor(notice.entry);
+                      setNotice(null);
+                    }}
+                  >
+                    Attach receipt
+                  </button>
                 </>
               ) : (
                 <span>{notice.message}</span>
@@ -673,8 +702,21 @@ export default function App() {
         <p>
           It will no longer count toward {removingPast?.clientName || "the client"}'s totals. The PDF stays wherever you saved
           it.
+          {removingPast && removingPast.receiptCount > 0 && (
+            <>
+              {" "}
+              Its {removingPast.receiptCount === 1 ? "receipt is" : `${removingPast.receiptCount} receipts are`} deleted too.
+            </>
+          )}
         </p>
       </ConfirmDialog>
+
+      <ReceiptsDialog
+        invoice={receiptsFor}
+        inDesktopApp={inDesktopApp}
+        onClose={() => setReceiptsFor(null)}
+        onChanged={() => void refreshHistory()}
+      />
     </div>
   );
 }

@@ -1,4 +1,5 @@
 mod history;
+mod receipts;
 
 use std::collections::HashSet;
 use std::fs;
@@ -235,7 +236,13 @@ pub fn run() {
             history::list_past_invoices,
             history::get_past_invoice,
             history::set_invoice_paid,
-            history::delete_past_invoice
+            history::delete_past_invoice,
+            receipts::add_receipt,
+            receipts::list_receipts,
+            receipts::read_receipt,
+            receipts::open_receipt,
+            receipts::reveal_receipt,
+            receipts::delete_receipt
         ])
         .run(tauri::generate_context!())
         .expect("error while running the invoice generator");

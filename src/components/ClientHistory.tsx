@@ -3,7 +3,7 @@ import { formatDate, todayIso } from "../lib/dates";
 import { amountList, paymentStatus, sumAmounts, type Amounts, type ClientHistory } from "../lib/history";
 import { formatMoney } from "../lib/money";
 import type { PastInvoice } from "../lib/types";
-import { CopyIcon, EditIcon, FileIcon, IconButton, RemoveIcon, Section } from "./fields";
+import { CopyIcon, EditIcon, FileIcon, IconButton, PaperclipIcon, RemoveIcon, Section } from "./fields";
 
 /** Amounts in each currency, e.g. "$1,200.00 CAD + $300.00 USD". Nothing owing reads as zero. */
 export function AmountsText({ amounts, currency = "CAD" }: { amounts: Amounts; currency?: string }) {
@@ -141,6 +141,7 @@ export function ClientInvoices({
   onDuplicate,
   onShowPdf,
   onDelete,
+  onReceipts,
 }: {
   client: ClientHistory | null;
   /** PDFs can only be opened in the desktop app. */
@@ -150,6 +151,8 @@ export function ClientInvoices({
   onDuplicate: (entry: PastInvoice) => void;
   onShowPdf: (entry: PastInvoice) => void;
   onDelete: (entry: PastInvoice) => void;
+  /** Shows the payment receipts attached to an invoice, to add or open them. */
+  onReceipts: (entry: PastInvoice) => void;
 }) {
   const today = todayIso();
 
@@ -233,7 +236,25 @@ export function ClientInvoices({
                     {formatMoney(entry.totalCents, entry.currency)} <span className="history-currency">{entry.currency}</span>
                   </td>
                   <td>
-                    <Status entry={entry} today={today} />
+                    <div className="history-status">
+                      <Status entry={entry} today={today} />
+                      {(paid || entry.receiptCount > 0) && (
+                        <button
+                          type="button"
+                          className={entry.receiptCount > 0 ? "receipt-button has-receipts" : "receipt-button"}
+                          aria-label={
+                            entry.receiptCount > 0
+                              ? `${plural(entry.receiptCount, "receipt")} for ${label}`
+                              : `Attach a payment receipt to ${label}`
+                          }
+                          title={entry.receiptCount > 0 ? plural(entry.receiptCount, "receipt") : "Attach a payment receipt"}
+                          onClick={() => onReceipts(entry)}
+                        >
+                          <PaperclipIcon />
+                          {entry.receiptCount > 0 && <span>{entry.receiptCount}</span>}
+                        </button>
+                      )}
+                    </div>
                   </td>
                   <td>
                     <div className="history-actions">

@@ -308,3 +308,16 @@ export const FileIcon = () => (
     />
   </svg>
 );
+
+export const PaperclipIcon = () => (
+  <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+    <path
+      d="M11.6 6.6L7.1 11.1a2.9 2.9 0 0 1-4.1-4.1l4.8-4.8a1.95 1.95 0 0 1 2.75 2.75L5.8 9.7a1 1 0 0 1-1.4-1.4l4.1-4.1"
+      stroke="currentColor"
+      strokeWidth="1.3"
+      fill="none"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </svg>
+);

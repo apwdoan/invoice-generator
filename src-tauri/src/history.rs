@@ -2,7 +2,7 @@
 //!
 //! Every PDF export records the invoice under its client. Exporting the same
 //! number for the same client again updates that record (keeping whether it
-//! was paid) rather than adding a second one.
+//! was paid, and its receipts) rather than adding a second one.
 
 use std::path::Path;
 use std::sync::Mutex;
@@ -11,6 +11,7 @@ use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
 
+use crate::receipts;
 use crate::{app_data_file, SessionFiles};
 
 const DB_FILE: &str = "invoices.db";
@@ -48,10 +49,26 @@ const MIGRATIONS: &[&str] = &["
     -- 1 for invoices read back from a PDF made before the history existed, whose
     -- line items were reconstructed; 0 once the app has exported it.
     ALTER TABLE invoices ADD COLUMN imported INTEGER NOT NULL DEFAULT 0;
+", "
+    -- Proof of payment: screenshots, PDFs or documents, copied into the receipts
+    -- folder beside this database as stored_name. Removing an invoice removes its receipts.
+    CREATE TABLE receipts (
+        id          INTEGER PRIMARY KEY,
+        invoice_id  INTEGER NOT NULL REFERENCES invoices (id) ON DELETE CASCADE,
+        -- The name of the file that was attached, as shown in the app.
+        file_name   TEXT NOT NULL,
+        stored_name TEXT NOT NULL,
+        kind        TEXT NOT NULL,
+        size        INTEGER NOT NULL,
+        added_at    TEXT NOT NULL
+    );
+    CREATE INDEX receipts_by_invoice ON receipts (invoice_id);
 "];
 
 /// Brings the database up to the current schema, one migration per transaction.
-fn migrate(conn: &mut Connection) -> Result<(), String> {
+/// Also turns on foreign keys, which SQLite leaves off for each new connection.
+pub(crate) fn migrate(conn: &mut Connection) -> Result<(), String> {
+    conn.pragma_update(None, "foreign_keys", true).map_err(|e| e.to_string())?;
     let version: i64 = conn
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .map_err(|e| e.to_string())?;
@@ -85,17 +102,25 @@ fn open(app: &AppHandle) -> Result<Connection, String> {
 }
 
 /// Runs `f` with the database, opening it the first time.
-fn with_db<T>(
+pub(crate) fn with_conn<T>(
     app: &AppHandle,
     history: &History,
-    f: impl FnOnce(&Connection) -> rusqlite::Result<T>,
+    f: impl FnOnce(&Connection) -> Result<T, String>,
 ) -> Result<T, String> {
     let mut guard = history.0.lock().unwrap();
     if guard.is_none() {
         *guard = Some(open(app)?);
     }
-    let conn = guard.as_ref().expect("opened above");
-    f(conn).map_err(|e| format!("The invoice history could not be updated: {e}"))
+    f(guard.as_ref().expect("opened above"))
+}
+
+/// As `with_conn`, for work that only touches the database.
+pub(crate) fn with_db<T>(
+    app: &AppHandle,
+    history: &History,
+    f: impl FnOnce(&Connection) -> rusqlite::Result<T>,
+) -> Result<T, String> {
+    with_conn(app, history, |conn| f(conn).map_err(|e| format!("The invoice history could not be updated: {e}")))
 }
 
 /// An invoice being recorded, as sent by the webview when it exports one or imports an old PDF.
@@ -138,10 +163,12 @@ pub struct PastInvoice {
     exported_at: String,
     file_path: Option<String>,
     imported: bool,
+    receipt_count: i64,
 }
 
 const COLUMNS: &str = "id, number, client_name, client_key, issue_date, due_date, currency, \
-    subtotal_cents, tax_cents, total_cents, paid_on, exported_at, file_path, imported";
+    subtotal_cents, tax_cents, total_cents, paid_on, exported_at, file_path, imported, \
+    (SELECT COUNT(*) FROM receipts WHERE receipts.invoice_id = invoices.id)";
 
 fn past_invoice(row: &Row) -> rusqlite::Result<PastInvoice> {
     Ok(PastInvoice {
@@ -159,6 +186,7 @@ fn past_invoice(row: &Row) -> rusqlite::Result<PastInvoice> {
         exported_at: row.get(11)?,
         file_path: row.get(12)?,
         imported: row.get(13)?,
+        receipt_count: row.get(14)?,
     })
 }
 
@@ -287,12 +315,11 @@ pub fn set_invoice_paid(
     })
 }
 
-/// Removes an invoice from the history. Its PDF is left where it is.
+/// Removes an invoice from the history, with its receipts. Its PDF is left where it is.
 #[tauri::command]
 pub fn delete_past_invoice(app: AppHandle, history: State<'_, History>, id: i64) -> Result<(), String> {
-    with_db(&app, &history, |conn| {
-        conn.execute("DELETE FROM invoices WHERE id = ?1", [id]).map(|_| ())
-    })
+    let dir = receipts::receipts_dir(&app)?;
+    with_conn(&app, &history, |conn| receipts::delete_invoice_with_receipts(conn, &dir, id))
 }
 
 /// Whether a PDF was recorded as an export, so it may be opened from the history.

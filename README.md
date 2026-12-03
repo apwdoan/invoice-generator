@@ -13,6 +13,7 @@ A desktop app for making branded invoices and exporting them as PDFs. Built with
 - **Fit to one page:** on by default. When an invoice runs past one page, its text and spacing shrink just enough to bring it back to one (down to 75%); the preview says how far. Longer invoices keep full size and run onto more pages.
 - **PDF export:** native save dialog, then Open or Show in folder. Letter or A4.
 - **Clients and past invoices:** every PDF you export is recorded in a local SQLite database under its client. The Clients tab lists each client with what they still owe and how many invoices are overdue; pick one to see everything they've been billed, paid and owe, and each invoice with its status. From there you can mark an invoice paid (or unpaid again), start a new invoice from it (same client and items, next number, today's date), open it in the editor to correct it, open its PDF, or remove it from the history. Exporting an invoice again updates its record and keeps whether it was paid. Invoices made before the history existed can be imported from their PDFs (see below).
+- **Payment receipts:** attach proof of payment to a paid invoice: screenshots, photos, PDFs, or Word, Excel, text or email files, up to 25 MB each. Marking an invoice paid offers to attach its receipt; after that, the paperclip beside its Paid status shows how many it has and opens them. Drop files in, choose them, or paste a screenshot straight from the clipboard (Ctrl+V after Win+Shift+S). Pictures show as thumbnails; any receipt opens in its usual app or can be shown in its folder. The app keeps its own copy, so a receipt stays attached even if the original is moved or deleted.
 - **Tax estimate:** how much of each invoice to set aside for income tax and CPP/QPP, and how much GST/HST to remit, for every province and territory.
 - **Light and dark:** the app follows your system's theme, or the button in the top bar sets Light or Dark. The invoice and its preview stay white, as they print.
 - **Remembers things:** branding, numbering, saved clients, the invoice in the editor, saved drafts and the tax estimate's inputs are saved automatically.
@@ -103,7 +104,7 @@ In the review, every field can be corrected. Invoices past their due date start 
 
 ## Where your data lives
 
-Two files in the app's data folder:
+In the app's data folder:
 
 | System | Folder |
 | --- | --- |
@@ -113,13 +114,14 @@ Two files in the app's data folder:
 
 - `state.json` holds your branding, settings, saved clients, the invoice in the editor, saved drafts and the tax estimate's inputs. Saves are atomic (write to a temp file, then rename). If the file is ever unreadable, it is moved aside as `state.unreadable-<time>.json` rather than overwritten.
 - `invoices.db` is a SQLite database of every exported invoice: one row per invoice in the `invoices` table, with its client, dates, totals in cents, when it was paid, where its PDF was saved, and the whole invoice as JSON. Any SQLite tool can read it, for example `sqlite3 invoices.db "SELECT client_name, currency, SUM(total_cents) / 100.0 FROM invoices WHERE paid_on IS NULL GROUP BY client_key, currency"` for what each client owes. Schema changes are numbered migrations in `src-tauri/src/history.rs`, tracked with `PRAGMA user_version`.
+- `receipts/` holds the app's copies of payment receipts, named `<id>-<file name>`, each listed in the database's `receipts` table against its invoice. Removing a receipt deletes its copy; removing an invoice from the history removes its receipts too. Only pictures, PDFs and document, spreadsheet, text and email files are accepted, since receipts open in the system's default app.
 
 ## How it fits together
 
 ```
 src/
   App.tsx                 Layout, autosave, preview and export flow
-  components/             Invoice, Saved drafts, Clients, Branding and Tax estimate panels, line items, PDF preview, tax summary, import review
+  components/             Invoice, Saved drafts, Clients, Branding and Tax estimate panels, line items, PDF preview, tax summary, import review, receipts
   lib/
     palette.ts            Finds a logo's main colours and assigns them to roles
     color.ts              Contrast, CIELAB and OKLCH helpers
@@ -128,6 +130,7 @@ src/
     drafts.ts             Saving, opening and deleting drafts
     history.ts            Past invoices grouped by client, totals, new invoices from old ones, import review rows
     importInvoice.ts      Reads an invoice back out of a PDF's text
+    receipts.ts           Which files can be receipts, and naming pasted screenshots
     native.ts             The bridge to Rust (with browser fallbacks)
     registration.ts       GST/HST number checks
     logo.ts               Normalises uploaded logos for embedding
@@ -143,17 +146,19 @@ src/
 src-tauri/
   src/lib.rs              Commands: load_state, save_state, export_pdf, open/reveal, picking and reading PDFs to import
   src/history.rs          The invoice history database (SQLite): record, list, mark paid, remove
+  src/receipts.rs         Payment receipts: copies in the receipts folder, listed in the database
   tauri.conf.json         Window, CSP and bundle settings
 scripts/sample-pdf.tsx    Renders a sample invoice without the app
 scripts/tax.test.ts       Checks the tax estimate (npm test)
 scripts/drafts.test.ts    Checks drafts and loading saves with them (npm test)
 scripts/history.test.ts   Checks client totals, new invoices from past ones and the import review (npm test)
 scripts/import.test.ts    Renders invoices with the app's layout and checks the importer reads them back exactly (npm test)
+scripts/receipts.test.ts  Checks which files can be receipts, matching the Rust side (npm test)
 ```
 
 The PDF is generated in the webview with `@react-pdf/renderer`, then sent to Rust as raw bytes. Rust shows the save dialog and writes the file, so the webview has no general file system access. Open and Show in folder only work on files the app exported or imported: during the current session, or recorded in the invoice history (which only accepts paths exported or picked in the session that recorded them). Importing reads only the files picked in the dialog, through Rust, so the webview still has no general file access.
 
-`cargo test` in `src-tauri` checks the history database: migrations, that exporting again updates a record without losing its paid date, and that imports never replace a record.
+`cargo test` in `src-tauri` checks the history database: migrations, that exporting again updates a record without losing its paid date, that imports never replace a record, and that receipts are stored, refused and removed (with their invoice) as they should be.
 
 Money is calculated in integer cents. Tax is calculated on the subtotal of taxable items and rounded half away from zero.
 

@@ -161,6 +161,22 @@ export interface PastInvoice {
   filePath: string | null;
   /** Read back from a PDF made before the history existed, so its line items were reconstructed. */
   imported: boolean;
+  /** How many payment receipts are attached. */
+  receiptCount: number;
+}
+
+/** A payment receipt (screenshot, photo, PDF or document) attached to a past invoice. */
+export interface Receipt {
+  id: number;
+  invoiceId: number;
+  /** The name of the file as it was attached. */
+  fileName: string;
+  /** Its MIME type, from its extension. */
+  kind: string;
+  /** In bytes. */
+  size: number;
+  /** When it was attached, as an ISO timestamp. */
+  addedAt: string;
 }
 
 /** What is sent to the history when an invoice is exported. */
